@@ -1,0 +1,63 @@
+name: Build unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    # Нужен образ с Xcode 27 (SDK iOS 27). Если на macos-latest сборка падает
+    # с «SDK does not support deployment target 27.0» — укажите явный образ,
+    # например macos-26, или выберите нужный Xcode через xcode-select.
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: |
+          xcodebuild -version
+          echo "--- installed Xcodes ---"
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+          echo "--- iOS SDKs ---"
+          xcodebuild -showsdks | grep -i iphoneos || true
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build archive without code signing
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project PocketKnife.xcodeproj \
+            -scheme PocketKnife \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/PocketKnife.xcarchive" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            archive
+
+      - name: Package Payload into IPA
+        run: |
+          mkdir -p "$RUNNER_TEMP/Payload"
+          cp -R "$RUNNER_TEMP/PocketKnife.xcarchive/Products/Applications/PocketKnife.app" "$RUNNER_TEMP/Payload/"
+          cd "$RUNNER_TEMP"
+          zip -qry PocketKnife-unsigned.ipa Payload
+          ls -lh PocketKnife-unsigned.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: PocketKnife-unsigned-ipa
+          path: ${{ runner.temp }}/PocketKnife-unsigned.ipa
+          if-no-files-found: error
